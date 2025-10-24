@@ -1,0 +1,166 @@
+- name: Venv setup
+  ansible.builtin.import_playbook: "./support/setup-python-venv.yml"
+
+- name: Backend deployment
+  hosts: techzone
+  tasks:
+    - name: Ping my host
+      ansible.builtin.ping:
+
+    - name: Create application directory
+      ansible.builtin.file:
+        path: "{{ working_directory }}/app"
+        state: directory
+        owner: "{{ ansible_user }}"
+        mode: 0775
+        recurse: true
+        follow: false
+
+    - name: Copy source directory to application directory
+      ansible.builtin.copy:
+        src: ../src/
+        dest: "{{ working_directory }}/app"
+        owner: "{{ ansible_user }}"
+        mode: u=rw,g=r,o=rwx
+
+    - name: Copy database file
+      ansible.builtin.copy:
+        src: ../database.db
+        dest: "{{ working_directory }}/app"
+        owner: "{{ ansible_user }}"
+        mode: u=rw,g=r,o=rwx
+
+    - name: Set Venv python facts
+      ansible.builtin.set_fact:
+        python_command: "{{ venv_python }}"
+        python_bin: "{{ venv_bin }}/"
+
+    - name: Populate service facts
+      ansible.builtin.service_facts:
+
+    - name: Stop already existing backend service
+      ansible.builtin.systemd_service:
+        state: stopped
+        name: sql-rag-backend
+      become: true
+      become_user: root
+      when: "'sql-rag-backend.service' in services"
+
+    - name: Install backend dependencies
+      ansible.builtin.shell: |
+        {{ python_command }} -m pip install \
+              --extra-index-url https://wheels.developerfirst.ibm.com/ppc64le/linux \
+              --prefer-binary \
+              fastapi \
+              openai \
+              pillow==11.2.1 \
+              sqlglot \
+              transformers \
+              uvicorn
+
+    - name: Build backend service parameter list
+      ansible.builtin.set_fact:
+        backend_parameters: >-
+          {% set result = [] -%}
+          {% for key in backend_argv.keys() -%}
+            {% set ignored = result.extend(["--" + key, backend_argv[key] or ""]) -%}
+          {%- endfor %}
+          {% for key in llama_cpp_instruct_argv.keys() -%}
+            {% set ignored = result.extend(["--llm-instruct-" + key, llama_cpp_instruct_argv[key] or ""]) -%}
+          {%- endfor %}
+          {% for key in llama_cpp_code_argv.keys() -%}
+            {% set ignored = result.extend(["--llm-code-" + key, llama_cpp_code_argv[key] or ""]) -%}
+          {%- endfor %}
+          {{ result | join(" ") }}
+
+    - name: Create systemd service for backend
+      become: true
+      become_user: root
+      ansible.builtin.blockinfile:
+        create: true
+        mode: u=rw,g=r,o=r
+        owner: "{{ ansible_user }}"
+        path: /etc/systemd/system/sql-rag-backend.service
+        block: |
+          [Unit]
+          Description=SQL RAG Backend Service
+
+          [Service]
+          Type=simple
+          ExecStart={{ python_command }} {{ working_directory }}/app/backend.py {{ backend_parameters }} --db-file {{ working_directory }}/app/database.db
+          User={{ ansible_user }}
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Start backend services
+      become: true
+      become_user: root
+      ansible.builtin.systemd_service:
+        state: started
+        daemon_reload: true
+        name: sql-rag-backend
+
+- name: Frontend deployment
+  hosts: techzone
+  tasks:
+    - name: Ping my host
+      ansible.builtin.ping:
+
+    - name: Populate service facts
+      ansible.builtin.service_facts:
+
+    - name: Stop already existing frontend service
+      ansible.builtin.systemd_service:
+        state: stopped
+        name: sql-rag-frontend
+      become: true
+      become_user: root
+      when: "'sql-rag-frontend.service' in services"
+
+    - name: Install frontend dependencies
+      ansible.builtin.shell: |
+        {{ python_command }} -m pip install gradio
+
+    - name: Build frontend service parameter list
+      ansible.builtin.set_fact:
+        frontend_parameters: >-
+          {% set result = [] -%}
+          {% for key in frontend_argv.keys() -%}
+            {% set ignored = result.extend(["--" + key, frontend_argv[key] or ""]) -%}
+          {%- endfor %}
+          {% for key in llama_cpp_instruct_argv.keys() -%}
+            {% set ignored = result.extend(["--llm-instruct-" + key, llama_cpp_instruct_argv[key] or ""]) -%}
+          {%- endfor %}
+          {% for key in llama_cpp_code_argv.keys() -%}
+            {% set ignored = result.extend(["--llm-code-" + key, llama_cpp_code_argv[key] or ""]) -%}
+          {%- endfor %}
+          {{ result | join(" ") }}
+
+    - name: Create systemd service for frontend
+      become: true
+      become_user: root
+      ansible.builtin.blockinfile:
+        create: true
+        mode: u=rw,g=r,o=r
+        owner: "{{ ansible_user }}"
+        path: /etc/systemd/system/sql-rag-frontend.service
+        block: |
+          [Unit]
+          Description=SQL RAG Frontend Service
+
+          [Service]
+          Type=simple
+          ExecStart={{ python_command }} {{ working_directory }}/app/frontend.py {{ frontend_parameters }} --db-file {{ working_directory }}/app/database.db 
+          User={{ ansible_user }}
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Start frontend services
+      become: true
+      become_user: root
+      ansible.builtin.systemd_service:
+        state: started
+        daemon_reload: true
+        name: sql-rag-frontend

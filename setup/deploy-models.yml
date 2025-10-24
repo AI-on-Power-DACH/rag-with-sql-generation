@@ -1,0 +1,176 @@
+- name: Venv setup
+  ansible.builtin.import_playbook: "./support/setup-python-venv.yml"
+
+- name: LLM setup
+  hosts: techzone
+  tasks:
+    - name: Populate service facts
+      service_facts:
+
+    - name: Stop already existing llama.cpp services
+      become: true
+      become_user: root
+      ansible.builtin.systemd_service:
+        state: stopped
+        name: "{{ item.name }}"
+      loop:
+        - { name: "llama.cpp-instruct" }
+        - { name: "llama.cpp-code" }
+      when: "'llama.cpp-instruct.service' in services"
+
+    - name: Populate model path
+      ansible.builtin.set_fact:
+        code_model_path: "{{ working_directory }}/models/{{ code_model_repository }}"
+        instruct_model_path: "{{ working_directory }}/models/{{ instruct_model_repository }}"
+
+    - name: Check if code model file already exists
+      ansible.builtin.stat:
+        path: "{{ code_model_path }}"
+      register: code_model_result
+
+    - name: Check if instruct model file already exists
+      ansible.builtin.stat:
+        path: "{{ instruct_model_path }}"
+      register: instruct_model_result
+
+    - name: Set Venv python facts
+      ansible.builtin.set_fact:
+        python_command: "{{ venv_python }}"
+        python_bin: "{{ venv_bin }}/"
+      when: use_pip | default(false) | bool
+
+    - name: Set Micromamba python facts
+      ansible.builtin.set_fact:
+        python_command: "{{ conda_dir }}/envs/llm/bin/python"
+        python_bin: "{{ conda_dir }}/envs/llm/bin/"
+      when: not use_pip | default(false) | bool
+
+    - name: Download code model
+      ansible.builtin.shell: |
+        {{ python_bin }}/hf download \
+          {{ code_model_repository }} {{ code_model_file }} \
+          --local-dir {{ code_model_path }}
+      when: not code_model_result.stat.exists
+
+    - name: Download instruct model
+      ansible.builtin.shell: |
+        {{ python_bin }}/hf download \
+          {{ instruct_model_repository }} {{ instruct_model_file }} \
+          --local-dir {{ instruct_model_path }}
+      when: not instruct_model_result.stat.exists
+
+    - name: Build parameter list (-) for instruct model
+      ansible.builtin.set_fact:
+        llama_cpp_instruct_args: >-
+          {% set result = [] -%}
+          {% for key in llama_cpp_instruct_args.keys() -%}
+            {% set ignored = result.extend(["-" + key, llama_cpp_instruct_args[key] or ""]) -%}
+          {%- endfor %}
+          {{ result | join(" ") }}
+      when: llama_cpp_instruct_args is defined
+
+    - name: Build parameter list (--) for instruct model
+      ansible.builtin.set_fact:
+        llama_cpp_instruct_argv_str: >-
+          {% set result = [] -%}
+          {% for key in llama_cpp_instruct_argv.keys() -%}
+            {% set ignored = result.extend(["--" + key, llama_cpp_instruct_argv[key] or ""]) -%}
+          {%- endfor %}
+          {{ result | join(" ") }}
+      when: llama_cpp_instruct_argv is defined
+
+    - name: Default llama.cpp parameter list (-) for instruct model
+      ansible.builtin.set_fact:
+        llama_cpp_instruct_args: ""
+      when: llama_cpp_instruct_args is not defined
+
+    - name: Default llama.cpp parameter list (--) for instruct model
+      ansible.builtin.set_fact:
+        llama_cpp_instruct_argv_str: "--host 0.0.0.0 --port 8080"
+      when: llama_cpp_instruct_argv is not defined
+
+    - name: Build parameter list (-) for code model
+      ansible.builtin.set_fact:
+        llama_cpp_code_args: >-
+          {% set result = [] -%}
+          {% for key in llama_cpp_code_args.keys() -%}
+            {% set ignored = result.extend(["-" + key, llama_cpp_code_args[key] or ""]) -%}
+          {%- endfor %}
+          {{ result | join(" ") }}
+      when: llama_cpp_code_args is defined
+
+    - name: Build parameter list (--) for code model
+      ansible.builtin.set_fact:
+        llama_cpp_code_argv_str: >-
+          {% set result = [] -%}
+          {% for key in llama_cpp_code_argv.keys() -%}
+            {% set ignored = result.extend(["--" + key, llama_cpp_code_argv[key] or ""]) -%}
+          {%- endfor %}
+          {{ result | join(" ") }}
+      when: llama_cpp_code_argv is defined
+
+    - name: Default llama.cpp parameter list (-) for cpde model
+      ansible.builtin.set_fact:
+        llama_cpp_code_args: ""
+      when: llama_cpp_code_args is not defined
+
+    - name: Default llama.cpp parameter list (--) for code model
+      ansible.builtin.set_fact:
+        llama_cpp_code_argv_str: "--host 0.0.0.0 --port 8081"
+      when: llama_cpp_code_argv is not defined
+
+    - name: Print parameter lists
+      ansible.builtin.debug:
+        msg: "{{ item.msg }}"
+      loop:
+        - { msg: "Parameters instruct model: {{ llama_cpp_instruct_args }} {{ llama_cpp_instruct_argv_str }}" }
+        - { msg: "Parameters code model: {{ llama_cpp_code_args }} {{ llama_cpp_code_argv_str }}" }
+
+    - name: Copy systemd service template for llama.cpp services
+      become: true
+      become_user: root
+      ansible.builtin.copy:
+        src: support/template.service
+        dest: "/etc/systemd/system/{{ item.filename }}"
+        owner: "{{ ansible_user }}"
+        mode: u=rw,g=r,o=rwx
+      loop:
+        - { filename: "llama.cpp-instruct.service" }
+        - { filename: "llama.cpp-code.service" }
+
+    - name: Set service information into llama.cpp service file (instruct model)
+      become: true
+      become_user: root
+      ansible.builtin.lineinfile:
+        path: /etc/systemd/system/llama.cpp-instruct.service
+        regexp: "{{ item.regexp }}"
+        line: "{{ item.line }}"
+        backrefs: yes
+      loop:
+        - { regexp: "^Description=(.*)$", line: "Description=Llama.cpp Service (instruct model)" }
+        - { regexp: "^ExecStart=(.*)$", line: "ExecStart={{ working_directory }}/llama.cpp/build/bin/llama-server -m {{ instruct_model_path }}/{{ instruct_model_file }} {{ llama_cpp_instruct_args }} {{ llama_cpp_instruct_argv_str }}" }
+        - { regexp: "^User=(.*)$", line: "User={{ ansible_user }}" }
+
+    - name: Set service information into llama.cpp service file (code model)
+      become: true
+      become_user: root
+      ansible.builtin.lineinfile:
+        path: /etc/systemd/system/llama.cpp-code.service
+        regexp: "{{ item.regexp }}"
+        line: "{{ item.line }}"
+        backrefs: yes
+      loop:
+        - { regexp: "^Description=(.*)$", line: "Description=Llama.cpp Service (code model)" }
+        - { regexp: "^ExecStart=(.*)$", line: "ExecStart={{ working_directory }}/llama.cpp/build/bin/llama-server -m {{ code_model_path }}/{{ code_model_file }} {{ llama_cpp_code_args }} {{ llama_cpp_code_argv_str }}" }
+        - { regexp: "^User=(.*)$", line: "User={{ ansible_user }}" }
+
+    - name: Start llama.cpp services
+      become: true
+      become_user: root
+      ansible.builtin.systemd_service:
+        state: started
+        daemon_reload: true
+        name: "{{ item.name }}"
+      loop:
+        - { name: "llama.cpp-instruct" }
+        - { name: "llama.cpp-code" }

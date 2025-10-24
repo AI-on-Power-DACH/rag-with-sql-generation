@@ -1,0 +1,39 @@
+techzone:
+  hosts:
+    llm_host_1:
+      ansible_host: <INSERT IP OR HOSTNAME>
+      ansible_password: "<INSERT PASSWORD>"
+  vars:
+    ansible_user: cecuser
+    use_pip: true
+    instruct_model_repository: ibm-granite/granite-3.3-8b-instruct-GGUF
+    instruct_model_file: granite-3.3-8b-instruct-Q4_K_M.gguf
+    code_model_repository: ibm-granite/granite-8b-code-base-4k-GGUF
+    code_model_file: granite-8b-code-base.Q4_K_M.gguf
+    deploy_model: false
+    python_version: 3.12
+    working_directory: "/home/{{ ansible_user }}/llm"
+    llama_cpp_instruct_args:
+      v:
+      c: 4096
+    llama_cpp_instruct_argv:
+      api-key: examplekey01
+      host: 0.0.0.0
+      port: 8080
+    llama_cpp_code_args:
+      v:
+      c: 4096
+    llama_cpp_code_argv:
+      api-key: examplekey01
+      host: 0.0.0.0
+      port: 8081
+    backend_argv:
+      host: 0.0.0.0
+      port: 8000
+      llm-code-tokenizer: ibm-granite/granite-3.2-8B-instruct
+      llm-instruct-tokenizer: ibm-granite/granite-3.2-8B-instruct
+    frontend_argv:
+      host: 0.0.0.0
+      port: 7860
+      llm-code-tokenizer: ibm-granite/granite-3.2-8B-instruct
+      llm-instruct-tokenizer: ibm-granite/granite-3.2-8B-instruct

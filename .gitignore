@@ -1,0 +1,20 @@
+# IDEs
+.idea/
+.vscode/
+
+# OSX
+.DS_Store
+_DS_Store
+
+# __pycache__/
+__pycache__/
+**/__pycache__/
+
+# virtual environments
+venv/
+.venv/
+.python-version
+
+# downlaoded playbooks
+setup/support/
+setup/basic-llama.cpp.yml

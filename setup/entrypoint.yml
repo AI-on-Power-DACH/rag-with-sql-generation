@@ -1,0 +1,11 @@
+- name: Download additional playbooks
+  ansible.builtin.import_playbook: ./local-setup.yml
+
+- name: Setup llama.cpp
+  ansible.builtin.import_playbook: ./basic-llama.cpp.yml
+
+- name: Deploy models
+  ansible.builtin.import_playbook: ./deploy-models.yml
+
+- name: Setup backend and frontend service
+  ansible.builtin.import_playbook: ./frontend-backend.yml
